@@ -10,9 +10,8 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
-    [self buildMenu];
-
     self.windowController = [[MainWindowController alloc] init];
+    [self buildMenu];
     [self.windowController showWindow:nil];
     [[self.windowController window] makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -52,6 +51,14 @@
     [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:)  keyEquivalent:@"a"];
     [editItem setSubmenu:editMenu];
     [main addItem:editItem];
+
+    NSMenuItem *viewItem = [[NSMenuItem alloc] initWithTitle:@"View"
+                                                      action:NULL
+                                               keyEquivalent:@""];
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+    for (NSMenuItem *i in [self.windowController viewMenuItems]) [viewMenu addItem:i];
+    [viewItem setSubmenu:viewMenu];
+    [main addItem:viewItem];
 
     [NSApp setMainMenu:main];
 }

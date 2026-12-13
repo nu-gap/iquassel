@@ -285,7 +285,8 @@ def buffer_syncer_init():
 
 # Backlog. Deliberately includes lines far wider than any window, so the chat
 # log's word wrapping can be checked by eye.
-MSG_PLAIN, MSG_ACTION, MSG_JOIN = 0x01, 0x04, 0x20
+MSG_PLAIN, MSG_ACTION, MSG_NICK, MSG_JOIN = 0x01, 0x04, 0x08, 0x20
+MSG_PART, MSG_QUIT, MSG_SERVER, MSG_ERROR = 0x40, 0x80, 0x400, 0x1000
 
 BACKLOG = [
     (MSG_JOIN,   "bob!bob@example.org",     ""),
@@ -301,19 +302,52 @@ BACKLOG = [
     (MSG_PLAIN,  "alice!alice@example.org",
      "a long url with no spaces: https://example.org/" + "a" * 180 + "/END"),
     (MSG_PLAIN,  "erin!erin@example.org",   "short one after the long ones"),
+    (MSG_QUIT,   "dave!dave@example.org",   "Ping timeout: 261 seconds"),
+    (MSG_SERVER, "irc.example.org",         "a server notice"),
+    (MSG_ERROR,  "irc.example.org",         "an error line"),
+    (MSG_PLAIN,  "gnustep-tester!tester@example.org", "the newest line"),
 ]
 
+# #gnustep (buffer 11) also has a long history before that, a third of it
+# joins, parts, quits and nick changes, so paging back through it and hiding
+# those events can be checked. Line numbers count up from the oldest.
+HISTORY_BUFFER = 11
+HISTORY_LINES = 1500
 
-def backlog_for(buffer_id):
+
+def history_line(n):
+    who = ["alice", "bob", "carol", "erin"][n % 4]
+    mask = "%s!%s@example.org" % (who, who)
+    kind = n % 6
+    if kind == 1:
+        return (MSG_JOIN, mask, "")
+    if kind == 3:
+        return (MSG_QUIT, mask, "Quit: see you")
+    if kind == 5:
+        return ((MSG_PART, MSG_NICK)[n % 2], mask, "%s_" % who)
+    return (MSG_PLAIN, mask, "history line %d of %d" % (n + 1, HISTORY_LINES))
+
+
+def backlog_for(buffer_id, last=-1, limit=-1):
+    """Like a real core: up to `limit` of the newest messages with an id
+    below `last` (-1: no bound), newest first."""
     info = next((b for b in BUFFERS if b[0] == buffer_id), None)
     if info is None:
         return []
     (b, n, t, name) = info
     base = 1700000000
+    lines = list(BACKLOG)
+    if buffer_id == HISTORY_BUFFER:
+        lines = [history_line(i) for i in range(HISTORY_LINES)] + lines
+    msgs = [(buffer_id * 100000 + i, base + i * 60, line)
+            for i, line in enumerate(lines)]
+    if last != -1:
+        msgs = [m for m in msgs if m[0] < last]
+    if limit > 0:
+        msgs = msgs[-limit:]
     # The core sends newest first; the client reverses the list.
-    return [v_message(buffer_id * 1000 + i, base + i * 60, mtype, 0,
-                      (b, n, t, name), sender, text)
-            for i, (mtype, sender, text) in reversed(list(enumerate(BACKLOG)))]
+    return [v_message(mid, ts, mtype, 0, (b, n, t, name), sender, text)
+            for (mid, ts, (mtype, sender, text)) in reversed(msgs)]
 
 
 # ---------------------------------------------------------------- server
@@ -394,7 +428,8 @@ def handle(conn, addr):
                             print("[mockcore] -> InitData Network(%d)" % nid, flush=True)
                     elif req == SYNC and msg[1:4] == ["BacklogManager", "", "requestBacklog"]:
                         bid = msg[4]["BufferId"]
-                        msgs = backlog_for(bid)
+                        last, limit = msg[6]["MsgId"], msg[7]
+                        msgs = backlog_for(bid, last, limit)
                         conn.sendall(frame(v_list([
                             v_int(SYNC),
                             v_bytearray("BacklogManager"),
@@ -407,8 +442,8 @@ def handle(conn, addr):
                             v_int(0),
                             v_list(msgs),
                         ])))
-                        print("[mockcore] -> receiveBacklog BufferId(%d): %d messages"
-                              % (bid, len(msgs)), flush=True)
+                        print("[mockcore] -> receiveBacklog BufferId(%d) last=%d limit=%d: %d messages"
+                              % (bid, last, limit, len(msgs)), flush=True)
                     elif req == RPC_CALL and msg[1] == "2sendInput(BufferInfo,QString)":
                         # Echo /SAY back as our own message, as a real core would.
                         (bid, _, _) = msg[2]["BufferInfo"]

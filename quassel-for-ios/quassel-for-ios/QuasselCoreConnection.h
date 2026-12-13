@@ -74,6 +74,8 @@
 - (void) disconnect;
 
 - (void) fetchMoreBacklog:(BufferId*)bufferId;
+// Up to `amount` messages older than the oldest one we have for the buffer.
+- (void) fetchMoreBacklog:(BufferId*)bufferId amount:(int)amount;
 - (void) fetchSomeBacklog:(BufferId*)bufferId  amount:(int)amount;
 - (void) fetchSomeBacklog:(BufferId*)bufferId;
 

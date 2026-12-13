@@ -27,5 +27,10 @@
 - (void)showBufferId:(id)bufferId;
 - (void)messageReceived:(Message *)msg style:(enum ReceiveStyle)style atIndex:(int)index;
 - (void)messagesReceived:(NSArray *)messages style:(enum ReceiveStyle)style;
+- (void)backlogReceivedForBuffer:(id)bufferId count:(NSUInteger)count;
+
+/// Joins, parts, quits and nick changes in the log. Off by default; the
+/// choice is kept in the "ShowJoinsPartsQuits" default.
+@property (nonatomic, assign) BOOL showJoinsPartsQuits;
 
 @end

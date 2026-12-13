@@ -89,7 +89,9 @@ enough of the handshake to drive the client from `ClientInit` through to a
 populated buffer list. It serves two fake networks and needs no configuration.
 Every buffer gets a short backlog that includes some deliberately over-long
 lines (handy for checking the chat log wraps them), and anything you type is
-echoed back as your own message.
+echoed back as your own message. `#gnustep` also has 1,500 lines of history,
+a third of them joins, parts, quits and nick changes, served in pages the way
+a real core does, for checking scroll-back and the joins/parts/quits setting.
 
 ```sh
 python3 gnustep/mockcore.py 4242 &
@@ -179,7 +181,7 @@ you go back to `NSStream`, but it is a nasty one to diagnose.
   is inherited upstream behaviour (iQuassel sets
   `kCFStreamSSLValidatesCertificateChain: NO`) and is what makes self-signed
   cores work.
-- Context menus and backlog-on-scroll are not implemented yet.
+- Context menus are not implemented yet.
 - The client speaks Quassel's legacy `ProtocolVersion 10` handshake. Cores
   still accept it, but the modern probing protocol is not implemented.
 

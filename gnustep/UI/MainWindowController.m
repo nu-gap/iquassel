@@ -23,6 +23,39 @@ static const CGFloat kPad          = 16.0;
 static const CGFloat kFieldH       = 24.0;
 static const CGFloat kRowGap       = 10.0;
 
+static NSString *const kShowMembersKey = @"ShowMembers";
+
+/// The toolbar's view-options gear, drawn in the theme's control text colour
+/// so it reads in Light and Dark.
+static NSImage *GearImage(void)
+{
+    const CGFloat size = 24.0, c = size / 2.0;
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(size, size)];
+    [img lockFocus];
+
+    NSBezierPath *gear = [NSBezierPath bezierPath];
+    [gear appendBezierPathWithOvalInRect:NSMakeRect(c - 7, c - 7, 14, 14)];
+    for (int i = 0; i < 8; i++) {
+        NSBezierPath *tooth = [NSBezierPath bezierPathWithRect:
+                               NSMakeRect(-2, 5.5, 4, 5)];
+        NSAffineTransform *t = [NSAffineTransform transform];
+        [t translateXBy:c yBy:c];
+        [t rotateByDegrees:i * 45.0];
+        [tooth transformUsingAffineTransform:t];
+        [gear appendBezierPath:tooth];
+    }
+    [[NSColor controlTextColor] set];
+    [gear fill];
+
+    // The hole, cleared to transparent.
+    [[NSGraphicsContext currentContext] setCompositingOperation:NSCompositeClear];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c - 3, c - 3, 6, 6)] fill];
+    [[NSGraphicsContext currentContext] setCompositingOperation:NSCompositeSourceOver];
+
+    [img unlockFocus];
+    return img;
+}
+
 @interface MainWindowController ()
 {
     NSSplitView    *_split;
@@ -41,6 +74,8 @@ static const CGFloat kRowGap       = 10.0;
     NSButton       *_retryButton;
 
     NSToolbar      *_toolbar;
+    NSToolbarItem  *_gearItem;
+    NSMenu         *_viewMenu;
 
     NSView         *_chatContainer;
     BOOL            _nickListVisible;
@@ -248,7 +283,8 @@ static const CGFloat kRowGap       = 10.0;
     [_chatContainer addSubview:chatView];
     [_chatContainer addSubview:nickView];
 
-    _nickListVisible = YES;
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{ kShowMembersKey: @YES }];
+    _nickListVisible = [[NSUserDefaults standardUserDefaults] boolForKey:kShowMembersKey];
     [self layoutChatContainer];
 }
 
@@ -379,19 +415,78 @@ static const CGFloat kRowGap       = 10.0;
 - (void)toggleNickList
 {
     _nickListVisible = !_nickListVisible;
+    [[NSUserDefaults standardUserDefaults] setBool:_nickListVisible forKey:kShowMembersKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
     [self layoutChatContainer];
+}
+
+- (IBAction)toggleMembers:(id)sender
+{
+    [self toggleNickList];
+}
+
+- (IBAction)toggleJoinsPartsQuits:(id)sender
+{
+    self.chat.showJoinsPartsQuits = !self.chat.showJoinsPartsQuits;
+}
+
+- (NSArray *)viewMenuItems
+{
+    NSMenuItem *members = [[NSMenuItem alloc] initWithTitle:@"Show Members"
+                                                     action:@selector(toggleMembers:)
+                                              keyEquivalent:@"M"];
+    NSMenuItem *events = [[NSMenuItem alloc] initWithTitle:@"Show Joins, Parts and Quits"
+                                                    action:@selector(toggleJoinsPartsQuits:)
+                                             keyEquivalent:@"J"];
+    for (NSMenuItem *i in @[members, events]) {
+        [i setTarget:self];
+        [i setKeyEquivalentModifierMask:NSCommandKeyMask | NSShiftKeyMask];
+    }
+    return @[members, events];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item
+{
+    if ([item action] == @selector(toggleMembers:)) {
+        [item setState:_nickListVisible ? NSOnState : NSOffState];
+    } else if ([item action] == @selector(toggleJoinsPartsQuits:)) {
+        [item setState:self.chat.showJoinsPartsQuits ? NSOnState : NSOffState];
+    }
+    return YES;
+}
+
+/// The gear: the same two choices as the View menu, under the button.
+- (IBAction)showViewOptions:(id)sender
+{
+    if (_viewMenu == nil) {
+        _viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+        [_viewMenu setAutoenablesItems:NO];
+        for (NSMenuItem *i in [self viewMenuItems]) {
+            [i setKeyEquivalent:@""];
+            [_viewMenu addItem:i];
+        }
+    }
+    for (NSMenuItem *i in [_viewMenu itemArray]) [self validateMenuItem:i];
+    [NSMenu popUpContextMenu:_viewMenu
+                   withEvent:[NSApp currentEvent]
+                     forView:[self.window contentView]];
+}
+
+- (void)themeChanged:(NSNotification *)note
+{
+    [_gearItem setImage:GearImage()];
 }
 
 #pragma mark - NSToolbarDelegate
 
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)tb
 {
-    return @[@"Connect", @"Disconnect", NSToolbarFlexibleSpaceItemIdentifier, @"Members"];
+    return @[@"Connect", @"Disconnect", NSToolbarFlexibleSpaceItemIdentifier, @"View"];
 }
 
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)tb
 {
-    return @[@"Connect", @"Disconnect", NSToolbarFlexibleSpaceItemIdentifier, @"Members"];
+    return @[@"Connect", @"Disconnect", NSToolbarFlexibleSpaceItemIdentifier, @"View"];
 }
 
 - (NSToolbarItem *)toolbar:(NSToolbar *)tb
@@ -405,8 +500,14 @@ static const CGFloat kRowGap       = 10.0;
         [item setAction:@selector(backPressed:)];
     } else if ([ident isEqualToString:@"Disconnect"]) {
         [item setAction:@selector(disconnect)];
-    } else if ([ident isEqualToString:@"Members"]) {
-        [item setAction:@selector(toggleNickList)];
+    } else if ([ident isEqualToString:@"View"]) {
+        [item setImage:GearImage()];
+        [item setToolTip:@"Members and joins, parts and quits"];
+        [item setAction:@selector(showViewOptions:)];
+        _gearItem = item;
+        [[NSNotificationCenter defaultCenter]
+            addObserver:self selector:@selector(themeChanged:)
+                   name:@"GSThemeDidActivateNotification" object:nil];
     }
     return item;
 }
@@ -476,6 +577,11 @@ static const CGFloat kRowGap       = 10.0;
 - (void)quasselMessagesReceived:(NSArray *)messages received:(enum ReceiveStyle)style
 {
     [self.chat messagesReceived:messages style:style];
+}
+
+- (void)quasselBacklogReceivedForBuffer:(BufferId *)bufferId count:(NSUInteger)count
+{
+    [self.chat backlogReceivedForBuffer:bufferId count:count];
 }
 
 - (void)quasselLastSeenMsgUpdated:(MsgId *)messageId forBuffer:(BufferId *)bufferId { }

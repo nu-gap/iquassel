@@ -16,6 +16,16 @@ static const CGFloat kInputH   = 26.0;
 static const CGFloat kHPad     = 6.0;
 static const CGFloat kVPad     = 3.0;
 
+// History, as the Qt client loads it (BacklogSettings): the newest 500 lines
+// when a buffer is first shown (FixedBacklogAmount), then 200 older lines at
+// a time when the log is scrolled into its top fifth (DynamicBacklogAmount,
+// ChatView::verticalScrollbarChanged), back to the start of the history.
+static const int     kInitialBacklog = 500;
+static const int     kDynamicBacklog = 200;
+static const CGFloat kLoadOlderAt    = 0.2;
+
+static NSString *const kShowJoinsPartsQuitsKey = @"ShowJoinsPartsQuits";
+
 @interface ChatViewController ()
 {
     NSView        *_root;
@@ -25,6 +35,12 @@ static const CGFloat kVPad     = 3.0;
 
     NSFont          *_font;
     NSParagraphStyle *_paragraph;
+
+    NSMutableDictionary *_waiting;      // bufferId -> lines asked for
+    NSMutableSet        *_reachedStart; // buffers whose whole history is here
+    NSMutableSet        *_shown;        // buffers given their first 500 lines
+    CGFloat              _lastScrollY;
+    BOOL                 _adjustingScroll;
 }
 @property (nonatomic, strong) id currentBufferId;
 @end
@@ -42,6 +58,14 @@ static const CGFloat kVPad     = 3.0;
         [p setLineBreakMode:NSLineBreakByWordWrapping];
         [p setParagraphSpacing:2 * kVPad];
         _paragraph = p;
+
+        _waiting      = [NSMutableDictionary dictionary];
+        _reachedStart = [NSMutableSet set];
+        _shown        = [NSMutableSet set];
+        [[NSUserDefaults standardUserDefaults] registerDefaults:
+            @{ kShowJoinsPartsQuitsKey: @NO }];
+        _showJoinsPartsQuits = [[NSUserDefaults standardUserDefaults]
+                                boolForKey:kShowJoinsPartsQuitsKey];
         [self buildView];
     }
     return self;
@@ -98,6 +122,18 @@ static const CGFloat kVPad     = 3.0;
 
     [_scroll setDocumentView:_log];
     [_root addSubview:_scroll];
+
+    // Scrolling up near the top loads older lines.
+    [[_scroll contentView] setPostsBoundsChangedNotifications:YES];
+    [[NSNotificationCenter defaultCenter]
+        addObserver:self selector:@selector(logScrolled:)
+               name:NSViewBoundsDidChangeNotification
+             object:[_scroll contentView]];
+}
+
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (NSView *)view { return _root; }
@@ -105,6 +141,9 @@ static const CGFloat kVPad     = 3.0;
 - (void)setConnection:(QuasselCoreConnection *)connection
 {
     _connection = connection;
+    [_waiting removeAllObjects];
+    [_reachedStart removeAllObjects];
+    [_shown removeAllObjects];
     if (connection == nil) {
         self.currentBufferId = nil;
         [self rebuildLog];
@@ -121,14 +160,143 @@ static const CGFloat kVPad     = 3.0;
     [[_windowController window] setTitle:
         info ? [NSString stringWithFormat:@"Quassel — %@", info.bufferName] : @"Quassel"];
 
-    // Ask the core for backlog the first time a buffer is opened.
-    if (bufferId && ![self.connection.backlogRequestedForAlreadyBufferIdSet containsObject:bufferId]) {
-        [self.connection.backlogRequestedForAlreadyBufferIdSet addObject:bufferId];
-        [self.connection fetchSomeBacklog:bufferId];
-    }
-
     [self rebuildLog];
     [self scrollToBottom];
+
+    // The first time a buffer is shown, make sure it has its newest 500
+    // lines (EnsureBacklogOnBufferShow). The core connection may already
+    // have fetched a few of them.
+    if (bufferId && ![_shown containsObject:bufferId]) {
+        [_shown addObject:bufferId];
+        [self.connection.backlogRequestedForAlreadyBufferIdSet addObject:bufferId];
+        int have = (int)[self currentMessages].count;
+        if (have < kInitialBacklog)
+            [self requestOlderFor:bufferId amount:kInitialBacklog - have];
+    } else {
+        [self fillViewIfNeeded];
+    }
+}
+
+#pragma mark - History
+
+/// Ask the core for up to `amount` lines older than the oldest one we have
+/// (or the newest lines, when we have none). One request per buffer at a
+/// time, and none once the start of the history is here.
+- (void)requestOlderFor:(id)bufferId amount:(int)amount
+{
+    if (bufferId == nil || self.connection == nil) return;
+    if ([_waiting objectForKey:bufferId] || [_reachedStart containsObject:bufferId]) return;
+
+    [_waiting setObject:@(amount) forKey:bufferId];
+    NSArray *have = [self.connection.bufferIdMessageListMap objectForKey:bufferId];
+    if (have.count == 0)
+        [self.connection fetchSomeBacklog:bufferId amount:amount];
+    else
+        [self.connection fetchMoreBacklog:bufferId amount:amount];
+}
+
+- (void)backlogReceivedForBuffer:(id)bufferId count:(NSUInteger)count
+{
+    NSNumber *asked = [_waiting objectForKey:bufferId];
+    if (asked == nil) return;            // the connection's own early fetch
+    [_waiting removeObjectForKey:bufferId];
+    if ((int)count < [asked intValue])
+        [_reachedStart addObject:bufferId];
+    if ([bufferId isEqual:self.currentBufferId])
+        [self fillViewIfNeeded];
+}
+
+/// A log too short to scroll can't be scrolled up to load more, so keep
+/// loading until it scrolls or the history runs out. With joins and parts
+/// hidden, a busy channel's last 500 lines can show only a handful.
+- (void)fillViewIfNeeded
+{
+    if (self.currentBufferId == nil) return;
+    NSRect visible = [[_scroll contentView] documentVisibleRect];
+    if (NSHeight([_log frame]) <= NSHeight(visible) + 1)
+        [self requestOlderFor:self.currentBufferId amount:kDynamicBacklog];
+}
+
+- (void)logScrolled:(NSNotification *)note
+{
+    NSRect visible = [[_scroll contentView] documentVisibleRect];
+    CGFloat y = NSMinY(visible);         // the text view is flipped: 0 is the top
+    CGFloat range = NSHeight([_log frame]) - NSHeight(visible);
+
+    if (!_adjustingScroll && y < _lastScrollY && range > 0
+        && y / range < kLoadOlderAt) {
+        [self requestOlderFor:self.currentBufferId amount:kDynamicBacklog];
+    }
+    _lastScrollY = y;
+}
+
+/// Older lines go in above what is there without moving the lines being read.
+- (void)prependMessages:(NSArray *)messages
+{
+    NSMutableAttributedString *older = [[NSMutableAttributedString alloc] init];
+    for (Message *m in messages) {
+        if ([self isHidden:m]) continue;
+        [self appendMessage:m to:older];
+    }
+    if (older.length == 0) {
+        [self fillViewIfNeeded];
+        return;
+    }
+
+    NSClipView *clip = [_scroll contentView];
+    CGFloat fromBottom = NSHeight([_log frame]) - NSMinY([clip bounds]);
+
+    NSTextStorage *ts = [_log textStorage];
+    if (ts.length > 0) {
+        [older appendAttributedString:
+            [[NSAttributedString alloc] initWithString:@"\n"
+                                            attributes:[self baseAttributes]]];
+    }
+    [ts beginEditing];
+    [ts insertAttributedString:older atIndex:0];
+    [ts endEditing];
+
+    // Lay out now so the view has its new height before scrolling.
+    [[_log layoutManager] glyphRangeForTextContainer:[_log textContainer]];
+    [_log sizeToFit];
+
+    _adjustingScroll = YES;
+    NSPoint p = NSMakePoint(0, MAX(0, NSHeight([_log frame]) - fromBottom));
+    [clip scrollToPoint:[clip constrainScrollPoint:p]];
+    [_scroll reflectScrolledClipView:clip];
+    _lastScrollY = NSMinY([clip bounds]);
+    _adjustingScroll = NO;
+
+    [self fillViewIfNeeded];
+}
+
+#pragma mark - Joins, parts and quits
+
+- (BOOL)isHidden:(Message *)m
+{
+    if (_showJoinsPartsQuits) return NO;
+    switch (m.messageType) {
+        case MessageTypeJoin:
+        case MessageTypePart:
+        case MessageTypeQuit:
+        case MessageTypeNick:
+        case MessageTypeNetsplitJoin:
+        case MessageTypeNetsplitQuit:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+- (void)setShowJoinsPartsQuits:(BOOL)show
+{
+    if (show == _showJoinsPartsQuits) return;
+    _showJoinsPartsQuits = show;
+    [[NSUserDefaults standardUserDefaults] setBool:show forKey:kShowJoinsPartsQuitsKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self rebuildLog];
+    [self scrollToBottom];
+    [self fillViewIfNeeded];
 }
 
 - (NSArray *)currentMessages
@@ -141,6 +309,7 @@ static const CGFloat kVPad     = 3.0;
 {
     NSMutableAttributedString *log = [[NSMutableAttributedString alloc] init];
     for (Message *m in [self currentMessages]) {
+        if ([self isHidden:m]) continue;
         [self appendMessage:m to:log];
     }
     [[_log textStorage] setAttributedString:log];
@@ -167,6 +336,7 @@ static const CGFloat kVPad     = 3.0;
 - (void)messageReceived:(Message *)msg style:(enum ReceiveStyle)style atIndex:(int)index
 {
     if (![[self bufferIdOfMessage:msg] isEqual:self.currentBufferId]) return;
+    if ([self isHidden:msg]) return;
 
     // A live message lands at the end of the list, so it can be appended
     // without re-laying out the whole log. Anything else rebuilds.
@@ -185,6 +355,10 @@ static const CGFloat kVPad     = 3.0;
 {
     Message *first = messages.firstObject;
     if (first && ![[self bufferIdOfMessage:first] isEqual:self.currentBufferId]) return;
+    if (style == ReceiveStylePrepended) {
+        [self prependMessages:messages];
+        return;
+    }
     [self rebuildLog];
     if (style != ReceiveStyleBacklog) [self scrollToBottom];
 }
