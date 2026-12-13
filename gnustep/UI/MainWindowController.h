@@ -43,4 +43,7 @@ typedef NS_ENUM(NSInteger, QuasselUIState) {
 /// Show/hide the channel member pane.
 - (void)toggleNickList;
 
+/// "Show Members" and "Show Joins, Parts and Quits", for the View menu.
+- (NSArray *)viewMenuItems;
+
 @end

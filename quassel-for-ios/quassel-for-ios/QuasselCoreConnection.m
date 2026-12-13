@@ -128,9 +128,14 @@
 
 - (void) fetchMoreBacklog:(BufferId*)bufferId
 {
+    [self fetchMoreBacklog:bufferId amount:30];
+}
+
+- (void) fetchMoreBacklog:(BufferId*)bufferId amount:(int)amount
+{
     NSLog(@"Fetching MORE backlog for %@", [[bufferIdBufferInfoMap objectForKey:bufferId] bufferName]);
     if ([[bufferIdMessageListMap objectForKey:bufferId] count] == 0) {
-        [self fetchSomeBacklog:bufferId];
+        [self fetchSomeBacklog:bufferId amount:amount];
         return;
     }
 
@@ -146,7 +151,7 @@
     [commandArray addObject:[[QVariant alloc] initWithMsgId:[[MsgId alloc] initWithInt:-1]]]; //"first"
     [commandArray addObject:[[QVariant alloc] initWithMsgId:[[[bufferIdMessageListMap objectForKey:bufferId] objectAtIndex:0] messageId]]]; // "fast"
 
-    [commandArray addObject:[[QVariant alloc] initWithInt:30]]; // max amount
+    [commandArray addObject:[[QVariant alloc] initWithInt:amount]]; // max amount
     [commandArray addObject:[[QVariant alloc] initWithInt:0]]; // additional.. whatever tha means.
     [self sendCommand:commandArray];
 }
@@ -617,6 +622,13 @@
                             [messages addObject:message];
                         }];
                         [self backlogMessagesReceived:messages];
+                        // How many the core sent, before duplicates are
+                        // dropped: fewer than asked for means the start of
+                        // the buffer's history was reached.
+                        if ([delegate respondsToSelector:@selector(quasselBacklogReceivedForBuffer:count:)]) {
+                            [delegate quasselBacklogReceivedForBuffer:[[v.list objectAtIndex:4] bufferId]
+                                                                count:messageVariantList.count];
+                        }
                     }
                 } else if ([className isEqualToString:@"BufferSyncer"]) {
                     if ([functionName isEqualToString:@"setLastSeenMsg"]) {

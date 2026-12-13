@@ -29,4 +29,9 @@ enum ReceiveStyle { ReceiveStyleAppended, ReceiveStylePrepended, ReceiveStyleBac
 - (void) quasselLastSeenMsgUpdated:(MsgId*)messageId forBuffer:(BufferId*)bufferId;
 
 - (void) quasselNetworkNameUpdated:(NetworkId*)networkId;
+
+@optional
+// A backlog reply arrived for bufferId with `count` messages in it (counted
+// before duplicates are dropped).
+- (void) quasselBacklogReceivedForBuffer:(BufferId*)bufferId count:(NSUInteger)count;
 @end
