@@ -84,7 +84,9 @@ static const CGFloat kVPad     = 3.0;
     [_log setSelectable:YES];
     [_log setRichText:YES];
     [_log setDrawsBackground:YES];
-    [_log setBackgroundColor:[NSColor whiteColor]];
+    // The theme's colours, so the log follows Light and Dark (and a switch
+    // while the window is open).
+    [_log setBackgroundColor:[NSColor textBackgroundColor]];
     [_log setTextContainerInset:NSMakeSize(kHPad, kVPad)];
     [_log setMinSize:NSMakeSize(0, content.height)];
     [_log setMaxSize:NSMakeSize(FLT_MAX, FLT_MAX)];
@@ -241,7 +243,7 @@ static const CGFloat kVPad     = 3.0;
 {
     return @{ NSFontAttributeName:            _font,
               NSParagraphStyleAttributeName:  _paragraph,
-              NSForegroundColorAttributeName: [NSColor blackColor] };
+              NSForegroundColorAttributeName: [NSColor textColor] };
 }
 
 - (NSAttributedString *)attributedLineForMessage:(Message *)message
