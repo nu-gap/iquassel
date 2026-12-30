@@ -37,7 +37,15 @@ ADDITIONAL_OBJCFLAGS += -fobjc-arc -fblocks -Wno-format -Wno-deprecated-declarat
 ADDITIONAL_INCLUDE_DIRS += -Ignustep/Shims -Ignustep/Core -Ignustep/UI -I$(ENGINE)
 # libdispatch and the blocks runtime: NextBSD ships them as
 # /usr/lib/system/libsystem_dispatch and libsystem_blocks.
-ADDITIONAL_LIB_DIRS += -L/usr/lib/system
-ADDITIONAL_GUI_LIBS += -lgnustep-corebase -lgnutls -lz -lsystem_dispatch -lsystem_blocks
+ADDITIONAL_OBJCFLAGS += -include gnustep/Shims/CFCompat.h
+ADDITIONAL_GUI_LIBS += -lgnutls -lz
+
+# NextBSD keeps dispatch and blocks in libraries of its own.
+ifneq ($(wildcard /usr/lib/system/libsystem_dispatch.so),)
+ ADDITIONAL_LIB_DIRS += -L/usr/lib/system
+ ADDITIONAL_GUI_LIBS += -lsystem_dispatch -lsystem_blocks
+else
+ ADDITIONAL_GUI_LIBS += -ldispatch
+endif
 
 include $(GNUSTEP_MAKEFILES)/application.make
