@@ -229,19 +229,8 @@ static ssize_t qs_pull(gnutls_transport_ptr_t h, void *buf, size_t len)
 {
     if (_fd < 0 || _state == QSStateClosed) return;
 
-    // The app passes (id)kCFBooleanFalse here. On Apple platforms CFBoolean
-    // toll-free bridges to NSNumber so -boolValue works; GNUstep's corebase has
-    // no such bridge and raises "NSCFType does not recognize boolValue", so read
-    // it defensively.
-    BOOL validateChain = YES;
     id validates = [tlsSettings objectForKey:kCFStreamSSLValidatesCertificateChain];
-    if (validates != nil) {
-        if ([validates respondsToSelector:@selector(boolValue)]) {
-            validateChain = [validates boolValue];
-        } else if ((__bridge CFBooleanRef)validates == kCFBooleanFalse) {
-            validateChain = NO;
-        }
-    }
+    BOOL validateChain = (validates == nil) || [validates boolValue];
 
     NSMutableDictionary *opts = [NSMutableDictionary dictionary];
     // Quassel cores are routinely self-signed and the app deliberately does not
@@ -254,7 +243,7 @@ static ssize_t qs_pull(gnutls_transport_ptr_t h, void *buf, size_t len)
     _transport = @(_fd);
     _tls = [GSTLSSession sessionWithOptions:opts
                                   direction:YES            // outgoing / client
-                                  transport:_transport
+                                  transport:(__bridge void *)_transport
                                        push:qs_push
                                        pull:qs_pull];
     if (_tls == nil) {
